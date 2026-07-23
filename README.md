@@ -42,6 +42,8 @@
 
 ## Inference
 
+> **Local & offline operation:** All inference below runs entirely on your own machine — documents and images are never uploaded anywhere. `infer.py` enforces strict offline mode by default: it requires a local `--model_dir` (pass `--allow_download` once to fetch the model), launches the server with `HF_HUB_OFFLINE=1` and no proxy variables, binds it to `127.0.0.1` only, ignores `HTTP(S)_PROXY` for its own requests, and deletes converted page images from the temp directory after each run. See [LOKALER_BETRIEB.md](LOKALER_BETRIEB.md) for the full operations guide (German), including an assessment of which upstream deployment options keep data local.
+
 ### Transformers
 Inference using Huggingface transformers on NVIDIA GPUs. Requirements tested on python 3.12.3 + CUDA12.9：
 
@@ -170,7 +172,7 @@ python -m sglang.launch_server \
     --enable-custom-logit-processor \
     --disable-overlap-schedule \
     --skip-server-warmup \
-    --host 0.0.0.0 \
+    --host 127.0.0.1 \
     --port 10000
 ```
 
@@ -289,6 +291,19 @@ Useful options:
 --server_log ./log/sglang_server.log
 ```
 
+
+### CPU-only fallback (no GPU)
+
+For machines without an NVIDIA GPU, `ocr_cpu.py` provides a fully offline Tesseract-based fallback with the same output layout (per-page Markdown plus a merged document) and no network code at all:
+
+```shell
+sudo apt install tesseract-ocr tesseract-ocr-deu
+uv pip install pymupdf pytesseract Pillow
+
+python ocr_cpu.py --pdf your_doc.pdf --output_dir ./outputs --lang deu+eng
+```
+
+Recognition quality is below the model (plain text only, no layout reconstruction; weak on handwriting) — see [LOKALER_BETRIEB.md](LOKALER_BETRIEB.md) for the trade-offs.
 
 ## Visualization
 

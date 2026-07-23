@@ -30,6 +30,9 @@ outputs/
 log/
 *.log
 
+# Local model weights (downloaded once, never committed)
+models/
+
 # OS and editor files
 .DS_Store
 Thumbs.db

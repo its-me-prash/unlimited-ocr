@@ -10,6 +10,7 @@ import argparse
 import base64
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,7 @@ import requests
 
 SERVED_MODEL_NAME = "Unlimited-OCR"
 SERVER_URL = "http://127.0.0.1:10000"
-HOST = "0.0.0.0"
+HOST = "127.0.0.1"
 PORT = 10000
 SERVER_TIMEOUT = 300
 PDF_DPI = 300
@@ -35,6 +36,11 @@ NGRAM_WINDOW = 128
 REQUEST_TIMEOUT = 1200
 MAX_RETRIES = 5
 NO_REPEAT_NGRAM_PROCESSOR_STR = None
+
+# All traffic must stay on loopback: ignore HTTP(S)_PROXY et al. so image
+# payloads are never routed through an external proxy.
+SESSION = requests.Session()
+SESSION.trust_env = False
 
 
 def get_ngram_processor_str():
@@ -76,10 +82,35 @@ def build_content(image_path: str) -> list[dict]:
 
 def server_ready(server_url: str) -> bool:
     try:
-        resp = requests.get(f"{server_url}/health", timeout=5)
+        resp = SESSION.get(f"{server_url}/health", timeout=5)
         return resp.status_code == 200
     except requests.RequestException:
         return False
+
+
+def check_model_dir(args):
+    if os.path.isdir(args.model_dir) or args.allow_download:
+        return
+    raise SystemExit(
+        f"model_dir '{args.model_dir}' is not a local directory and downloads are disabled.\n"
+        "Strict offline mode is the default so nothing ever leaves this machine.\n"
+        "Download the model once (no document data is involved):\n"
+        "  hf download baidu/Unlimited-OCR --local-dir ./models/Unlimited-OCR\n"
+        "then run again with:  --model_dir ./models/Unlimited-OCR\n"
+        "Or pass --allow_download to permit a one-time online fetch for this run."
+    )
+
+
+def harden_offline_env(env: dict) -> dict:
+    # Strict offline: no hub lookups, no telemetry, no proxies for the server.
+    env["HF_HUB_OFFLINE"] = "1"
+    env["TRANSFORMERS_OFFLINE"] = "1"
+    env["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    env["DO_NOT_TRACK"] = "1"
+    env["NO_PROXY"] = "127.0.0.1,localhost"
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
+        env.pop(var, None)
+    return env
 
 
 def start_server(args):
@@ -87,9 +118,12 @@ def start_server(args):
         print(f"Reuse existing SGLang server: {SERVER_URL}")
         return None
 
+    check_model_dir(args)
     os.makedirs(os.path.dirname(os.path.abspath(args.server_log)) or ".", exist_ok=True)
     env = os.environ.copy()
     env["CUDA_VISIBLE_DEVICES"] = args.gpu
+    if not args.allow_download:
+        env = harden_offline_env(env)
 
     cmd = [
         sys.executable,
@@ -204,7 +238,7 @@ def infer_one(image_path: str, output_file: str | None, args, idx: int) -> dict:
     name = os.path.basename(image_path)
     for attempt in range(MAX_RETRIES):
         try:
-            resp = requests.post(
+            resp = SESSION.post(
                 f"{SERVER_URL}/v1/chat/completions",
                 headers={"Content-Type": "application/json"},
                 data=json.dumps(payload),
@@ -237,9 +271,10 @@ def collect_dataset_images(image_dir: str) -> list[str]:
     return sorted(image_files, key=lambda f: os.path.getsize(f), reverse=True)
 
 
-def build_jobs(args) -> list[tuple[str, str | None]]:
+def build_jobs(args) -> tuple[list[tuple[str, str | None]], str | None]:
     if args.pdf:
         image_files = pdf_to_images(args.pdf, dpi=PDF_DPI)
+        tmp_dir = os.path.dirname(image_files[0]) if image_files else None
         prefix = os.path.splitext(os.path.basename(args.pdf))[0]
         jobs = []
         for i, image_path in enumerate(image_files):
@@ -247,7 +282,7 @@ def build_jobs(args) -> list[tuple[str, str | None]]:
             if args.output_dir:
                 output_file = os.path.join(args.output_dir, f"{prefix}_page_{i + 1:04d}.md")
             jobs.append((image_path, output_file))
-        return jobs
+        return jobs, tmp_dir
 
     if not args.image_dir:
         raise ValueError("Either --image_dir or --pdf is required")
@@ -261,11 +296,29 @@ def build_jobs(args) -> list[tuple[str, str | None]]:
             stem = os.path.splitext(rel)[0].replace(os.sep, "__")
             output_file = os.path.join(args.output_dir, f"{stem}.md")
         jobs.append((image_path, output_file))
-    return jobs
+    return jobs, None
+
+
+def merge_pdf_pages(args, jobs) -> str:
+    prefix = os.path.splitext(os.path.basename(args.pdf))[0]
+    merged_path = os.path.join(args.output_dir, f"{prefix}.md")
+    parts = []
+    for i, (_, output_file) in enumerate(jobs):
+        content = ""
+        if output_file and os.path.exists(output_file):
+            with open(output_file, encoding="utf-8") as f:
+                content = f.read().strip()
+        if content:
+            parts.append(f"<!-- page {i + 1} -->\n\n{content}")
+        else:
+            parts.append(f"<!-- page {i + 1}: no output -->")
+    with open(merged_path, "w", encoding="utf-8") as f:
+        f.write("\n\n".join(parts) + "\n")
+    return merged_path
 
 
 def run(args):
-    jobs = build_jobs(args)
+    jobs, tmp_dir = build_jobs(args)
     if args.output_dir:
         os.makedirs(args.output_dir, exist_ok=True)
 
@@ -274,13 +327,22 @@ def run(args):
 
     wall_start = time.time()
     results = []
-    with ThreadPoolExecutor(max_workers=args.concurrency) as executor:
-        futures = {
-            executor.submit(infer_one, image_path, output_file, args, i + 1): image_path
-            for i, (image_path, output_file) in enumerate(jobs)
-        }
-        for future in as_completed(futures):
-            results.append(future.result())
+    try:
+        with ThreadPoolExecutor(max_workers=args.concurrency) as executor:
+            futures = {
+                executor.submit(infer_one, image_path, output_file, args, i + 1): image_path
+                for i, (image_path, output_file) in enumerate(jobs)
+            }
+            for future in as_completed(futures):
+                results.append(future.result())
+    finally:
+        # Converted page images hold document content; never leave them in /tmp.
+        if tmp_dir:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    if args.pdf and args.output_dir:
+        merged_path = merge_pdf_pages(args, jobs)
+        print(f"Merged document: {merged_path}")
 
     wall_time = time.time() - wall_start
     total_tokens = sum(r["tokens"] for r in results)
@@ -313,6 +375,11 @@ def parse_args():
     parser.add_argument("--model_dir", default="baidu/Unlimited-OCR")
     parser.add_argument("--image_mode", choices=("gundam", "base"), default="gundam")
     parser.add_argument("--server_log", default="./log/sglang_server.log")
+    parser.add_argument(
+        "--allow_download",
+        action="store_true",
+        help="Permit a one-time online model fetch; default is strict offline (local --model_dir required)",
+    )
     return parser.parse_args()
 
 
