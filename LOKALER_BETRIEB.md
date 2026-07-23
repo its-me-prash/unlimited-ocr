@@ -62,7 +62,47 @@ Was `infer.py` in diesem Fork garantiert:
 - Konvertierte Seitenbilder in `/tmp` werden nach dem Lauf **gelöscht** (sie enthalten
   den Dokumentinhalt).
 
-## 4. Datenhygiene-Checkliste
+## 4. Betrieb ohne GPU — läuft auf jedem Laptop
+
+Das Unlimited-OCR-Modell selbst braucht zwingend eine NVIDIA-GPU. Für Maschinen ohne
+GPU liegt `ocr_cpu.py` bei: gleiche Bedienung, gleiche Ausgabe-Struktur (Seiten-Dateien
+plus Gesamtdokument), gleiche Datenhygiene (Temp-Bilder werden gelöscht) — aber mit
+**Tesseract** als Engine. Das Skript hat **keinerlei Netzwerk-Code** (nicht einmal eine
+HTTP-Bibliothek wird importiert) und läuft auf beliebig schwacher Hardware.
+
+Einmalige Einrichtung (danach komplett offline):
+```shell
+sudo apt install tesseract-ocr tesseract-ocr-deu   # Engine + Deutsch
+uv pip install pymupdf pytesseract Pillow
+```
+
+Nutzung (identisch zu `infer.py`):
+```shell
+python ocr_cpu.py --pdf ./scans/dokument.pdf --output_dir ./outputs --lang deu+eng
+```
+
+Ehrlicher Qualitätsvergleich:
+
+| Kriterium | Unlimited-OCR (GPU) | `ocr_cpu.py` (Tesseract) |
+|---|---|---|
+| Sauber gedruckter Text | Exzellent | Gut |
+| Tabellen/Layout als Markdown | Ja, strukturiert | Nein — nur Fliesstext in Lesereihenfolge |
+| Handschrift, Stempel | Brauchbar | Schwach |
+| Schiefe/schlechte Scans | Robust | Empfindlich (vorher gerade scannen) |
+| Hardware | NVIDIA-GPU | Jeder Laptop, auch der billigste |
+| Tempo | Sekunden/Seite | ~10–30 s/Seite auf schwacher CPU |
+
+Praxisregel: Für sauber gedruckte Unterlagen (Verträge, Rechnungen, Abrechnungen)
+reicht der CPU-Weg meistens. Kritische oder komplexe Dokumente (Tabellenwerke,
+Handschrift) später auf GPU-Hardware nochmals durchziehen — beide Wege schreiben
+dieselbe Output-Struktur, nichts muss umgebaut werden.
+
+Mittelweg (nicht eingerichtet): ein quantisiertes Modell via llama.cpp auf CPU würde
+die Modellqualität grob halten, braucht aber 8+ GB RAM, ist sehr langsam (Minuten pro
+Seite) und setzt voraus, dass eine GGUF-Konvertierung für diese Modellarchitektur
+existiert — derzeit nicht verlässlich gegeben.
+
+## 5. Datenhygiene-Checkliste
 
 - [ ] `outputs/` und `log/` sind gitignored — **niemals** OCR-Ergebnisse oder Server-Logs committen/pushen.
 - [ ] Scans und Ergebnisse nur auf verschlüsselten, eigenen Datenträgern ablegen.
@@ -71,7 +111,7 @@ Was `infer.py` in diesem Fork garantiert:
   führt den im Modellordner liegenden Code aus — Stand nach dem Download einmal einfrieren/prüfen.
 - [ ] Nach Läufen auf fremder/geteilter Hardware: `outputs/`, `log/` und Scans löschen.
 
-## 5. Hardware-Hinweis
+## 6. Hardware-Hinweis
 
 - NVIDIA-GPU erforderlich. Der voreingestellte Attention-Backend `fa3`
   (FlashAttention 3) zielt auf Hopper-GPUs (H100/H200); auf älteren Karten

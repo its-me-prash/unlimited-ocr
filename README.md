@@ -292,6 +292,19 @@ Useful options:
 ```
 
 
+### CPU-only fallback (no GPU)
+
+For machines without an NVIDIA GPU, `ocr_cpu.py` provides a fully offline Tesseract-based fallback with the same output layout (per-page Markdown plus a merged document) and no network code at all:
+
+```shell
+sudo apt install tesseract-ocr tesseract-ocr-deu
+uv pip install pymupdf pytesseract Pillow
+
+python ocr_cpu.py --pdf your_doc.pdf --output_dir ./outputs --lang deu+eng
+```
+
+Recognition quality is below the model (plain text only, no layout reconstruction; weak on handwriting) — see [LOKALER_BETRIEB.md](LOKALER_BETRIEB.md) for the trade-offs.
+
 ## Visualization
 
 <img src="assets/long-horizon-ocr.gif" width="100%" alt="Long-horizon OCR demo" />
