@@ -42,7 +42,7 @@
 
 ## Inference
 
-> **Local & offline operation:** All inference below runs entirely on your own machine — documents and images are never uploaded anywhere. To guarantee zero outbound traffic: (1) download the model once and pass a local path via `--model_dir` (or `model_name`) instead of the Hugging Face ID, (2) set `HF_HUB_OFFLINE=1` so no hub lookups occur, and (3) keep the inference server bound to `127.0.0.1` (the default here) so it is not reachable from your network. The client scripts ignore `HTTP(S)_PROXY` environment variables so image payloads cannot be routed through an external proxy.
+> **Local & offline operation:** All inference below runs entirely on your own machine — documents and images are never uploaded anywhere. `infer.py` enforces strict offline mode by default: it requires a local `--model_dir` (pass `--allow_download` once to fetch the model), launches the server with `HF_HUB_OFFLINE=1` and no proxy variables, binds it to `127.0.0.1` only, ignores `HTTP(S)_PROXY` for its own requests, and deletes converted page images from the temp directory after each run. See [LOKALER_BETRIEB.md](LOKALER_BETRIEB.md) for the full operations guide (German), including an assessment of which upstream deployment options keep data local.
 
 ### Transformers
 Inference using Huggingface transformers on NVIDIA GPUs. Requirements tested on python 3.12.3 + CUDA12.9：
