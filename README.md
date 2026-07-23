@@ -42,6 +42,8 @@
 
 ## Inference
 
+> **Local & offline operation:** All inference below runs entirely on your own machine — documents and images are never uploaded anywhere. To guarantee zero outbound traffic: (1) download the model once and pass a local path via `--model_dir` (or `model_name`) instead of the Hugging Face ID, (2) set `HF_HUB_OFFLINE=1` so no hub lookups occur, and (3) keep the inference server bound to `127.0.0.1` (the default here) so it is not reachable from your network. The client scripts ignore `HTTP(S)_PROXY` environment variables so image payloads cannot be routed through an external proxy.
+
 ### Transformers
 Inference using Huggingface transformers on NVIDIA GPUs. Requirements tested on python 3.12.3 + CUDA12.9：
 
@@ -170,7 +172,7 @@ python -m sglang.launch_server \
     --enable-custom-logit-processor \
     --disable-overlap-schedule \
     --skip-server-warmup \
-    --host 0.0.0.0 \
+    --host 127.0.0.1 \
     --port 10000
 ```
 

@@ -20,7 +20,7 @@ import requests
 
 SERVED_MODEL_NAME = "Unlimited-OCR"
 SERVER_URL = "http://127.0.0.1:10000"
-HOST = "0.0.0.0"
+HOST = "127.0.0.1"
 PORT = 10000
 SERVER_TIMEOUT = 300
 PDF_DPI = 300
@@ -35,6 +35,11 @@ NGRAM_WINDOW = 128
 REQUEST_TIMEOUT = 1200
 MAX_RETRIES = 5
 NO_REPEAT_NGRAM_PROCESSOR_STR = None
+
+# All traffic must stay on loopback: ignore HTTP(S)_PROXY et al. so image
+# payloads are never routed through an external proxy.
+SESSION = requests.Session()
+SESSION.trust_env = False
 
 
 def get_ngram_processor_str():
@@ -76,7 +81,7 @@ def build_content(image_path: str) -> list[dict]:
 
 def server_ready(server_url: str) -> bool:
     try:
-        resp = requests.get(f"{server_url}/health", timeout=5)
+        resp = SESSION.get(f"{server_url}/health", timeout=5)
         return resp.status_code == 200
     except requests.RequestException:
         return False
@@ -204,7 +209,7 @@ def infer_one(image_path: str, output_file: str | None, args, idx: int) -> dict:
     name = os.path.basename(image_path)
     for attempt in range(MAX_RETRIES):
         try:
-            resp = requests.post(
+            resp = SESSION.post(
                 f"{SERVER_URL}/v1/chat/completions",
                 headers={"Content-Type": "application/json"},
                 data=json.dumps(payload),
